@@ -32,13 +32,13 @@ import { runBars } from './vendor/makefun-bars.ts';
 
 const SYMBOL = 'CBBTC';
 const MIN_BUY = 20_000_000n; // $20 in micro-USDC: above the $1 floor
-const RUNG_BPS = [40, 75, 120, 175];
+const RUNG_BPS = [55, 95, 140, 190];
 const RUNG_W = [0.1, 0.1, 0.08, 0.08];
 const MAX_WEIGHT = 0.85;
-const RUNG_TP_BPS = 50;
+const RUNG_TP_BPS = 65;
 const CORE_W = 0.15;
 const CORE_BAND_BPS = 25;
-const CORE_FROM_BAR = 500;
+const CORE_FROM_BAR = 100000;
 const LADDER_FROM_BAR = 130;
 const TREND_GATE_BPS = 40; // no rung buys while the slow mean falls faster
 const DD_CUT = 0.05;
