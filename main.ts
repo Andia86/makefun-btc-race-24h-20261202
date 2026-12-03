@@ -13,12 +13,13 @@
 // patience over rhythm:
 //
 //   - Dip ladder (the earner): as the close stretches under the
-//     8-hour EMA, buy rungs at 70 / 120 / 180 / 250bps below the
+//     4-hour EMA, buy rungs at 50 / 90 / 140 / 200bps below the
 //     mean, sized 12 / 12 / 10 / 10% of equity, at most 85% total
-//     weight. Each lot is sold at +90bps over its entry.
-//   - Trend core (the passenger): once the mean settles (bar 500),
-//     a 30%-of-equity sleeve held while the close stays above a
-//     -20bps band around the 8-hour EMA, entered above +20bps. It
+//     weight. Each lot is sold at +55bps over its entry.
+//   - Trend core (the passenger): once the slow mean settles (bar
+//     500), a 25%-of-equity sleeve held while the close stays above
+//     a -25bps band around the 8-hour EMA, entered above +25bps and
+//     only while that slow mean is not falling. It
 //     keeps a real trend from running away from the book without
 //     letting one bad hour ride a full-size position down.
 //   - Drawdown brake: equity 5% under its peak trims the book to
@@ -31,14 +32,14 @@ import { runBars } from './vendor/makefun-bars.ts';
 
 const SYMBOL = 'CBBTC';
 const MIN_BUY = 20_000_000n; // $20 in micro-USDC: above the $1 floor
-const RUNG_BPS = [70, 120, 180, 250];
+const RUNG_BPS = [50, 90, 140, 200];
 const RUNG_W = [0.12, 0.12, 0.1, 0.1];
 const MAX_WEIGHT = 0.85;
-const RUNG_TP_BPS = 90;
-const CORE_W = 0.3;
-const CORE_BAND_BPS = 20;
+const RUNG_TP_BPS = 55;
+const CORE_W = 0.25;
+const CORE_BAND_BPS = 25;
 const CORE_FROM_BAR = 500;
-const LADDER_FROM_BAR = 490;
+const LADDER_FROM_BAR = 250;
 const DD_CUT = 0.05;
 const DD_CUT_TARGET = 0.15;
 const DD_FLAT = 0.09;
@@ -50,6 +51,8 @@ const MAX_SLIPPAGE_BPS = 10_000;
 interface Lot { kind: 'rung' | 'core'; qty: bigint; entry: bigint; bar: number }
 
 let ema = 0n;
+let emaS = 0n;
+let emaSRef = 0n;
 let barsSeen = 0;
 let lots: Lot[] = [];
 let pending: { kind: Lot['kind']; entry: bigint } | null = null;
@@ -69,8 +72,10 @@ await runBars({
     if (!bar) return [];
     const price = BigInt(bar.c);
     barsSeen += 1;
-    if (barsSeen === 1) ema = price;
-    ema = emaStep(ema, price, 480);
+    if (barsSeen === 1) { ema = price; emaS = price; emaSRef = price; }
+    ema = emaStep(ema, price, 240);
+    emaS = emaStep(emaS, price, 480);
+    if (barsSeen % 60 === 0) emaSRef = emaS;
 
     const equity = state.equity;
     if (equity > peakEquity) peakEquity = equity;
@@ -173,11 +178,11 @@ await runBars({
       const byWeight = (equity * BigInt(Math.round(RUNG_W[rungCount] * 1000))) / 1000n;
       buy(byWeight > MIN_BUY ? byWeight : MIN_BUY, 'rung');
     }
-    // 2) Trend core sleeve.
+    // 2) Trend core sleeve, on the slow mean, only while it is not falling.
     if (!acted && barsSeen >= CORE_FROM_BAR) {
-      const bandUp = ema + (ema * BigInt(CORE_BAND_BPS)) / 10000n;
-      const bandDn = ema - (ema * BigInt(CORE_BAND_BPS)) / 10000n;
-      if (!hasCore && price > bandUp && weight < MAX_WEIGHT - CORE_W / 2) {
+      const bandUp = emaS + (emaS * BigInt(CORE_BAND_BPS)) / 10000n;
+      const bandDn = emaS - (emaS * BigInt(CORE_BAND_BPS)) / 10000n;
+      if (!hasCore && price > bandUp && emaS >= emaSRef && weight < MAX_WEIGHT - CORE_W / 2) {
         const target = (equity * BigInt(Math.round(CORE_W * 1000))) / 1000n;
         buy(target > MIN_BUY ? target : MIN_BUY, 'core');
       } else if (hasCore && price < bandDn) {
