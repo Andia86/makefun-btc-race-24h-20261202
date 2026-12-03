@@ -32,14 +32,15 @@ import { runBars } from './vendor/makefun-bars.ts';
 
 const SYMBOL = 'CBBTC';
 const MIN_BUY = 20_000_000n; // $20 in micro-USDC: above the $1 floor
-const RUNG_BPS = [50, 90, 140, 200];
-const RUNG_W = [0.12, 0.12, 0.1, 0.1];
+const RUNG_BPS = [40, 75, 120, 175];
+const RUNG_W = [0.1, 0.1, 0.08, 0.08];
 const MAX_WEIGHT = 0.85;
-const RUNG_TP_BPS = 55;
-const CORE_W = 0.25;
+const RUNG_TP_BPS = 50;
+const CORE_W = 0.15;
 const CORE_BAND_BPS = 25;
 const CORE_FROM_BAR = 500;
-const LADDER_FROM_BAR = 250;
+const LADDER_FROM_BAR = 130;
+const TREND_GATE_BPS = 40; // no rung buys while the slow mean falls faster
 const DD_CUT = 0.05;
 const DD_CUT_TARGET = 0.15;
 const DD_FLAT = 0.09;
@@ -53,6 +54,7 @@ interface Lot { kind: 'rung' | 'core'; qty: bigint; entry: bigint; bar: number }
 let ema = 0n;
 let emaS = 0n;
 let emaSRef = 0n;
+const emaSHist: bigint[] = [];
 let barsSeen = 0;
 let lots: Lot[] = [];
 let pending: { kind: Lot['kind']; entry: bigint } | null = null;
@@ -73,9 +75,10 @@ await runBars({
     const price = BigInt(bar.c);
     barsSeen += 1;
     if (barsSeen === 1) { ema = price; emaS = price; emaSRef = price; }
-    ema = emaStep(ema, price, 240);
+    ema = emaStep(ema, price, 120);
     emaS = emaStep(emaS, price, 480);
     if (barsSeen % 60 === 0) emaSRef = emaS;
+    emaSHist.push(emaS);
 
     const equity = state.equity;
     if (equity > peakEquity) peakEquity = equity;
@@ -173,8 +176,11 @@ await runBars({
     const rungCount = lots.filter((l) => l.kind === 'rung').length;
     const hasCore = lots.some((l) => l.kind === 'core');
 
-    // 1) Next ladder rung.
-    if (barsSeen >= LADDER_FROM_BAR && rungCount < RUNG_BPS.length && dipBps >= RUNG_BPS[rungCount] && weight < MAX_WEIGHT - RUNG_W[rungCount] / 2) {
+    // 1) Next ladder rung, unless the slow mean is in a real slide:
+    // catching knives in a trend is how the first two versions bled.
+    const slowRef = emaSHist.length > 240 ? emaSHist[emaSHist.length - 241] : emaSHist[0] ?? 0n;
+    const slowSlideBps = slowRef === 0n ? 0 : Number(((slowRef - emaS) * 10000n) / slowRef);
+    if (barsSeen >= LADDER_FROM_BAR && slowSlideBps < TREND_GATE_BPS && rungCount < RUNG_BPS.length && dipBps >= RUNG_BPS[rungCount] && weight < MAX_WEIGHT - RUNG_W[rungCount] / 2) {
       const byWeight = (equity * BigInt(Math.round(RUNG_W[rungCount] * 1000))) / 1000n;
       buy(byWeight > MIN_BUY ? byWeight : MIN_BUY, 'rung');
     }
